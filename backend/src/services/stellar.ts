@@ -11,6 +11,7 @@ import {
 } from './dex.js'
 import { getFeatureFlags } from '../config/featureFlags.js'
 import { rebalanceHistoryService, riskManagementService } from './serviceContainer.js'
+import { dbGetLatestSnapshot, dbGetClosestSnapshot } from '../db/analyticsDb.js'
 
 interface StoredPortfolio {
     id: string
@@ -560,25 +561,22 @@ export class StellarService {
                 needsRebalance,
                 lastRebalance: portfolio.lastRebalance,
                 threshold: portfolio.threshold,
-                dayChange: this.calculateDayChange(allocations)
+                dayChange: await this.calculateDayChange(portfolioId)
             }
         } catch (error) {
             throw new Error(`Failed to fetch portfolio: ${error}`)
         }
     }
 
-    private calculateDayChange(allocations: Array<{ current: number }>): number {
-        let weightedChange = 0
-        let totalWeight = 0
+    private async calculateDayChange(portfolioId: string): Promise<number | null> {
+        const latest = await dbGetLatestSnapshot(portfolioId)
+        if (!latest) return null
 
-        for (const allocation of allocations) {
-            const priceChange = Math.random() * 4 - 2
-            const weight = allocation.current / 100
-            weightedChange += priceChange * weight
-            totalWeight += weight
-        }
+        const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000)
+        const previous = await dbGetClosestSnapshot(portfolioId, oneDayAgo, 2 * 60 * 60 * 1000)
+        if (!previous || previous.totalValue === 0) return null
 
-        return totalWeight > 0 ? weightedChange / totalWeight : 0
+        return ((latest.totalValue - previous.totalValue) / previous.totalValue) * 100
     }
 
     private roundAmount(amount: number): number {
